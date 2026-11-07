@@ -1,0 +1,11 @@
+// snapshot of: whitespace.client
+
+export default function Whitespace() {
+    return (
+        __tags.p(["hi there: ", __tags.b(["bold"]), " and ", __tags.i(["italic"]), "."])
+    );
+}
+
+export function Inline() {
+    return __tags.p(["hi there: ", __tags.b(["bold"])]);
+}

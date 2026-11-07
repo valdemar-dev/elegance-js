@@ -306,7 +306,7 @@ function patchChildren(el: Element, vc: any[], owner?: any): void {
 }
 
 function patch(dom: Node, vn: any, owner?: any): Node {
-    if (vn === null || vn === false) {
+    if (vn == null || vn === false) {
         if (dom.nodeType === TE && dom.nodeValue === "") return dom;
         const t = doc.createTextNode("");
         rc(dom, t);

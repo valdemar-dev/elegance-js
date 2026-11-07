@@ -1,0 +1,11 @@
+// snapshot of: whitespace.jsx
+
+export default function Whitespace() {
+    return (
+        p(["hi there: ", b(["bold"]), " and ", i(["italic"]), "."])
+    );
+}
+
+export function Inline() {
+    return p(["hi there: ", b(["bold"])]);
+}
