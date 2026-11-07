@@ -40,7 +40,7 @@ function Header() {
 var UNUSED_VARIABLE = 1234;
 var BUILD_TIME = Date.now();
 function Page() {
-  return __tags.main([Link_default({ href: "/demo" }, ["demo's page link"]), "This page was built at:", BUILD_TIME.toString(), Header()]);
+  return __tags.main([Link_default({ href: "/demo" }, ["demo's page link"]), "This page was built at: ", BUILD_TIME.toString(), Header()]);
 }
 export {
   Page as default

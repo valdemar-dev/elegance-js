@@ -32,22 +32,39 @@ var Link = component({ __id: "NBeH2j0",
 var Link_default = Link;
 
 // pages/components/nav.ts
+var GITHUB_URL = "https://github.com/valdemar-dev/elegance-js";
 var Navbar = component({ __id: "8xBIPlt",
-  atoms: { pinned: false },
-  onMount: (_, { pinned }) => {
-    window.addEventListener("scroll", () => {
+  atoms: { pinned: false, menuOpen: false },
+  onMount: (_, { pinned, menuOpen }) => {
+    const handleScroll = () => {
       pinned.value = window.scrollY > 32;
-    }, { passive: true });
+    };
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+    const handleKeydown = (e) => {
+      if (e.key === "Escape") menuOpen.value = false;
+    };
+    const handleClick = (e) => {
+      if (!menuOpen.value) return;
+      if (!e.target.closest(".nav")) menuOpen.value = false;
+    };
+    window.addEventListener("keydown", handleKeydown);
+    document.addEventListener("click", handleClick);
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("keydown", handleKeydown);
+      document.removeEventListener("click", handleClick);
+    };
   },
-  view: ({ atoms: { pinned } }) => __tags.nav(
-    { class: pinned.value ? "nav nav--pinned" : "nav" },
+  onNavigate: (_, { menuOpen }) => {
+    menuOpen.value = false;
+  },
+  view: ({ atoms: { pinned, menuOpen } }) => __tags.nav(
+    { class: pinned.value ? "nav nav--pinned" : "nav", "aria-label": "Main navigation" },
     __tags.div(
       { class: "nav-wrap" },
       Link_default(
-        { href: "/", onClick: (_, e) => {
-          e.preventDefault();
-          navigate("/");
-        }, class: "nav-logo" },
+        { href: "/", class: "nav-logo" },
         __tags.svg(
           { width: 20, height: 20, viewBox: "0 0 24 24", "aria-hidden": "true" },
           __tags.polygon({ points: "12,1 23,12 12,23 1,12", fill: "none", stroke: "var(--amber)", "stroke-width": "1.5" }),
@@ -57,33 +74,65 @@ var Navbar = component({ __id: "8xBIPlt",
       ),
       __tags.div(
         { class: "nav-links" },
-        Link_default({ href: "/#examples", onClick: (_, e) => {
-          e.preventDefault();
-          navigate("/#examples");
-        }, class: "nav-link" }, "Examples"),
-        Link_default({ href: "/speed", onClick: (_, e) => {
-          e.preventDefault();
-          navigate("/speed");
-        }, class: "nav-link nav-link--speed" }, "Speed"),
-        Link_default({ href: "/docs/start/setup", onClick: (_, e) => {
-          e.preventDefault();
-          navigate("/docs/start/setup");
-        }, class: "nav-link" }, "Docs"),
-        Link_default(
+        Link_default({ href: "/#examples", class: "nav-link" }, "Examples"),
+        Link_default({ href: "/speed", class: "nav-link nav-link--speed" }, "Speed"),
+        Link_default({ href: "/docs/start/setup", class: "nav-link" }, "Docs"),
+        __tags.a(
           {
-            href: "https://github.com/valdemar-dev/elegance-js",
+            href: GITHUB_URL,
             class: "nav-gh",
             rel: "noopener noreferrer",
-            target: "_blank"
+            target: "_blank",
+            "aria-label": "Elegance on GitHub (opens in a new tab)"
           },
           __tags.svg(
             { width: 15, height: 15, viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" },
-            __tags.path({ d: "M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s1.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A11.02 11.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" })
+            __tags.path({ d: "M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A11.02 11.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" })
           ),
-          "GitHub"
+          __tags.span({ class: "nav-gh-label" }, "GitHub")
+        )
+      ),
+      __tags.button(
+        {
+          class: `nav-toggle${menuOpen.value ? " nav-toggle--open" : ""}`,
+          type: "button",
+          "aria-label": menuOpen.value ? "Close menu" : "Open menu",
+          "aria-expanded": String(menuOpen.value),
+          "aria-controls": "mobile-nav",
+          onclick: () => menuOpen.value = !menuOpen.value
+        },
+        menuOpen.value ? __tags.svg(
+          { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "aria-hidden": "true" },
+          __tags.line({ x1: 5, y1: 5, x2: 19, y2: 19 }),
+          __tags.line({ x1: 19, y1: 5, x2: 5, y2: 19 })
+        ) : __tags.svg(
+          { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "aria-hidden": "true" },
+          __tags.line({ x1: 3, y1: 6, x2: 21, y2: 6 }),
+          __tags.line({ x1: 3, y1: 12, x2: 21, y2: 12 }),
+          __tags.line({ x1: 3, y1: 18, x2: 21, y2: 18 })
         )
       )
-    )
+    ),
+    menuOpen.value ? __tags.div(
+      { class: "nav-mobile", id: "mobile-nav" },
+      Link_default({ href: "/#examples", class: "nav-mobile-link" }, "Examples"),
+      Link_default({ href: "/speed", class: "nav-mobile-link" }, "Speed"),
+      Link_default({ href: "/docs/start/setup", class: "nav-mobile-link" }, "Docs"),
+      __tags.a(
+        {
+          href: GITHUB_URL,
+          class: "nav-mobile-link nav-mobile-link--gh",
+          rel: "noopener noreferrer",
+          target: "_blank"
+        },
+        __tags.svg(
+          { width: 16, height: 16, viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" },
+          __tags.path({ d: "M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A11.02 11.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" })
+        ),
+        "GitHub",
+        __tags.span({ class: "nav-mobile-ext", "aria-hidden": "true" }, "\u2197")
+      )
+    ) : null
   )
 });
 
@@ -1013,6 +1062,31 @@ onPageLoad(() => {
       });
     });
   }
+  function initCopyCommand() {
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.dataset.copy ?? "";
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        btn.textContent = "Copied";
+        btn.classList.add("is-copied");
+        window.setTimeout(() => {
+          btn.textContent = "Copy";
+          btn.classList.remove("is-copied");
+        }, 1500);
+      });
+    });
+  }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
       observe();
@@ -1020,6 +1094,7 @@ onPageLoad(() => {
       initMagneticBtns();
       initGridBorderGlow();
       initWindowGlows();
+      initCopyCommand();
     });
   } else {
     observe();
@@ -1027,112 +1102,73 @@ onPageLoad(() => {
     initMagneticBtns();
     initGridBorderGlow();
     initWindowGlows();
+    initCopyCommand();
   }
 });
 var Hero = component({ __id: "dZPMS1u",
-  atoms: {
-    word: "",
-    phase: 0,
-    idx: 0,
-    erasing: false
-  },
-  onMount: async (_, { word, phase, idx, erasing }) => {
-    const WORDS = ["readable.", "auditable.", "fast.", "flexible."];
-    const tick = () => {
-      const target = WORDS[phase.value];
-      const i = idx.value;
-      if (!erasing.value) {
-        idx.value = i + 1;
-        word.value = target.slice(0, i + 1);
-        if (i + 1 === target.length) {
-          erasing.value = true;
-          setTimeout(tick, 2600);
-          return;
-        }
-      } else {
-        idx.value = i - 1;
-        word.value = target.slice(0, i - 1);
-        if (i - 1 === 0) {
-          erasing.value = false;
-          phase.value = (phase.value + 1) % WORDS.length;
-        }
-      }
-      setTimeout(tick, erasing.value ? 38 : 85);
-    };
-    setTimeout(tick, 800);
-  },
-  view: ({ atoms: { word } }) => __tags.section(
-    { class: "hero" },
+  view: () => __tags.section(
+    { class: "hero hero--home" },
     __tags.div(
       { class: "hero-canvas", "aria-hidden": "true" },
       __tags.div({ class: "hero-grid" }),
       __tags.div({ class: "hero-glow" })
     ),
     __tags.div(
-      { style: "margin-top: 2rem;", class: "hero-content" },
-      __tags.h1(
-        { class: "hero-title" },
-        __tags.span({ class: "hero-dim" }, "Framework"),
-        __tags.br({}),
-        __tags.span({ class: "hero-dim" }, "built to"),
-        __tags.br({}),
-        __tags.em({ class: "hero-serif" }, "disappear.")
-      ),
+      { class: "home-hero-inner" },
       __tags.div(
-        { class: "hero-typerow" },
-        __tags.span({ class: "typerow-pre" }, "Development stays "),
-        __tags.span({ class: "typerow-word" }, word.value),
-        __tags.span({ class: "typerow-cursor" }, "\u258C")
+        { class: "home-hero-main" },
+        __tags.h1(
+          { class: "hero-title home-hero-title" },
+          __tags.span({ class: "hero-dim" }, "Framework"),
+          __tags.br({}),
+          __tags.span({ class: "hero-dim" }, "built to"),
+          __tags.br({}),
+          __tags.em({ class: "hero-serif" }, "disappear.")
+        ),
+        __tags.p(
+          { class: "home-hero-sub" },
+          "Create fast, safe & stunning websites,",
+          __tags.br(),
+          "all with runtime smaller than a ",
+          __tags.b("JPEG.")
+        ),
+        __tags.div(
+          { class: "home-cmd" },
+          __tags.span({ class: "home-cmd-prompt", "aria-hidden": "true" }, "$"),
+          __tags.code({ class: "home-cmd-code" }, "npx create-elegance-app my-app"),
+          __tags.button({
+            class: "home-cmd-copy",
+            type: "button",
+            "data-copy": "npx create-elegance-app my-app",
+            "aria-label": "Copy install command"
+          }, "Copy")
+        ),
+        __tags.div(
+          { class: "home-hero-actions" },
+          Link_default({ href: "/docs/start/setup", class: "btn btn--amber" }, "Read the docs"),
+          Link_default({ href: "#how", class: "btn btn--ghost" }, "How it works")
+        )
       ),
-      __tags.p(
-        { class: "hero-pitch" },
-        "Create sites that are the target of envy.",
-        __tags.br({}),
-        "Fast, reactive, feature-rich and most importantly, safe.",
-        __tags.br({}),
-        "All with a runtime smaller than a ",
-        __tags.b("JPEG.")
-      ),
-      __tags.div(
-        { class: "hero-actions" },
-        Link_default({ href: "#how", class: "btn btn--amber" }, "How it works \u2192"),
-        Link_default(
-          { href: "/#examples", class: "btn btn--ghost" },
-          __tags.svg(
-            { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.2", "aria-hidden": "true" },
-            __tags.polyline({ points: "16 18 22 12 16 6" }),
-            __tags.polyline({ points: "8 6 2 12 8 18" })
+      __tags.aside(
+        { class: "home-speed", "aria-label": "Performance" },
+        __tags.span({ class: "home-speed-eyebrow" }, "Performance"),
+        __tags.div({ class: "home-speed-big" }, "25.8\xD7"),
+        __tags.p({ class: "home-speed-label" }, "faster than Next.JS"),
+        __tags.div(
+          { class: "home-speed-row" },
+          __tags.div(
+            { class: "home-speed-metric" },
+            __tags.span({ class: "home-speed-n" }, "5 KB"),
+            __tags.span({ class: "home-speed-l" }, "runtime")
           ),
-          "Examples"
-        )
-      ),
-      __tags.div(
-        { class: "hero-stats" },
-        __tags.div(
-          { class: "stat" },
-          __tags.span({ class: "stat-n" }, "25.8x"),
-          __tags.span({ class: "stat-n stat-l" }, "faster than Next.JS")
+          __tags.div(
+            { class: "home-speed-metric" },
+            __tags.span({ class: "home-speed-n" }, "0"),
+            __tags.span({ class: "home-speed-l" }, "browser deps")
+          )
         ),
-        __tags.div({ class: "stat-sep" }),
-        __tags.div(
-          { class: "stat" },
-          __tags.span({ class: "stat-n" }, "5"),
-          __tags.span({ class: "stat-n stat-l" }, "KB runtime")
-        ),
-        __tags.div({ class: "stat-sep" }),
-        __tags.div(
-          { class: "stat" },
-          __tags.span({ class: "stat-n" }, "0"),
-          __tags.span({ class: "stat-n stat-l" }, "browser deps")
-        ),
-        __tags.div({ class: "stat-sep" }),
-        __tags.div(
-          { class: "stat" },
-          __tags.span({ class: "stat-n" }, "MIT"),
-          __tags.span({ class: "stat-n stat-l" }, "license")
-        )
-      ),
-      __tags.p({ class: "hero-fine" }, "raw API route \xB7 identical payloads \xB7 oha, 50 connections*")
+        Link_default({ href: "/speed", class: "home-speed-link" }, "Speed benchmarks \u2192")
+      )
     )
   )
 });
@@ -1749,45 +1785,6 @@ async function Page() {
       )
     ),
     Examples({ codeHtml: exCodeHtml }),
-    __tags.section(
-      { class: "cta-section" },
-      __tags.div(
-        { class: "cta-inner" },
-        __tags.h2(
-          { class: "cta-title" },
-          "Two commands,",
-          __tags.br({}),
-          __tags.em({ class: "cta-accent" }, "et Voil\xE0.")
-        ),
-        __tags.p({ class: "cta-sub" }, "Write a page.ts. Export a default function. Elegance handles the rest."),
-        __tags.div(
-          { class: "cta-terminal" },
-          __tags.pre(
-            { class: "cta-pre" },
-            __tags.code(
-              {},
-              __tags.span({ class: "dim" }, "$ "),
-              __tags.span({ class: "hi" }, "npx create-elegance-app\n"),
-              __tags.span({ class: "dim" }, "$ "),
-              __tags.span({ class: "hi" }, "npx elegance"),
-              "          ",
-              __tags.span({ class: "dim" }, "# dev server, hot-reload\n")
-            )
-          )
-        ),
-        __tags.div(
-          { class: "cta-links" },
-          Link_default({ href: "/docs/start/setup", class: "btn btn--amber" }, "Read the docs"),
-          Link_default({
-            href: "https://github.com/valdemar-dev/elegance-js",
-            class: "btn btn--ghost",
-            rel: "noopener noreferrer",
-            target: "_blank"
-          }, "Star on GitHub")
-        ),
-        __tags.p({ class: "cta-fine" }, "no black box required!")
-      )
-    ),
     __tags.footer(
       { class: "site-footer" },
       __tags.div(

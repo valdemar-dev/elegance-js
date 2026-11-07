@@ -21,7 +21,7 @@ function extractPathname(rawUrl) {
 }
 async function Page({ req }) {
   const pn = extractPathname(req.url);
-  return __tags.main({ class: "docs-main" }, [__tags.article({ class: "doc-content" }, [__tags.div({ class: "doc-hero" }, [__tags.h1({ class: "doc-title" }, ["Not found"]), __tags.p({ class: "doc-lead" }, ["No documentation file found for", ` ${pn}`, "."])]), __tags.a({ __eid: 0, class: "doc-link", href: "/docs/start/setup", onClick: (_, e) => {
+  return __tags.main({ class: "docs-main" }, [__tags.article({ class: "doc-content" }, [__tags.div({ class: "doc-hero" }, [__tags.h1({ class: "doc-title" }, ["Not found"]), __tags.p({ class: "doc-lead" }, ["No documentation file found for ", ` ${pn}`, "."])]), __tags.a({ __eid: 0, class: "doc-link", href: "/docs/start/setup", onClick: (_, e) => {
     e.preventDefault();
     navigate(e.currentTarget.href);
   } }, ["Back to Home"])])]);

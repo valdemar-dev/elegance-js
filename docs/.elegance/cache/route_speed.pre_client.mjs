@@ -1,6 +1,6 @@
 import {
   Navbar
-} from "/chunks/chunk-GUHGSQYQ.js";
+} from "/chunks/chunk-55AWJO4A.js";
 import {
   Link_default
 } from "/chunks/chunk-ADESIFDG.js";
@@ -15,25 +15,66 @@ function highlightMod() {
 var RESULTS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../for-ai/results/results");
 function parseTestMd(source) {
   const lines = source.split("\n");
-  const desc = [];
+  const descLines = [];
   const code2 = [];
   let inCode = false;
   for (const line of lines) {
-    if (line.startsWith("```")) {
+    if (line.trimStart().startsWith("```")) {
       inCode = !inCode;
       continue;
     }
-    if (inCode) {
-      code2.push(line);
-      continue;
-    }
-    if (line.startsWith("# ") || line.startsWith("## ") || line.startsWith("Code:") || line.trim() === "") {
-      continue;
-    }
-    desc.push(line.trim());
+    if (inCode) code2.push(line);
+    else descLines.push(line);
   }
+  const blocks = [];
+  let paragraph = [];
+  let list = null;
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    blocks.push({ kind: "p", text: paragraph.join(" ").trim() });
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (!list) return;
+    blocks.push({ kind: "ul", items: list });
+    list = null;
+  };
+  const flush = () => {
+    flushParagraph();
+    flushList();
+  };
+  for (const line of descLines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flush();
+      continue;
+    }
+    if (/^#\s/.test(trimmed)) continue;
+    if (/^Code(?:\s*\([^)]*\))?:?$/i.test(trimmed)) continue;
+    if (/^The page code looks as follows:?$/i.test(trimmed)) continue;
+    const heading = trimmed.match(/^##\s+(.+)$/);
+    if (heading) {
+      flush();
+      blocks.push({ kind: "h2", text: heading[1].trim() });
+      continue;
+    }
+    const item = trimmed.match(/^[-*]\s+(.+)$/);
+    if (item) {
+      flushParagraph();
+      if (!list) list = [];
+      list.push(item[1].trim());
+      continue;
+    }
+    if (list && /^\s{2,}/.test(line)) {
+      list[list.length - 1] += ` ${trimmed}`;
+      continue;
+    }
+    flushList();
+    paragraph.push(trimmed);
+  }
+  flush();
   return {
-    desc: desc.join(" ").trim().replace(/\s*The page code looks as follows:?\s*$/i, ""),
+    desc: blocks,
     code: code2.join("\n").trim()
   };
 }
@@ -163,11 +204,34 @@ function inline(text) {
         continue;
       }
     }
+    if (text[i2] === "*" && text[i2 + 1] !== "*") {
+      const end = text.indexOf("*", i2 + 1);
+      if (end !== -1) {
+        flush();
+        nodes.push(__tags.em({ class: "doc-em" }, text.slice(i2 + 1, end)));
+        i2 = end + 1;
+        continue;
+      }
+    }
     buf += text[i2];
     i2++;
   }
   flush();
   return nodes;
+}
+function renderDesc(blocks) {
+  return blocks.map((block) => {
+    if (block.kind === "h2") {
+      return __tags.h4({ class: "spd-desc-h" }, ...inline(block.text));
+    }
+    if (block.kind === "ul") {
+      return __tags.ul(
+        { class: "spd-desc-list" },
+        ...block.items.map((item) => __tags.li({}, ...inline(item)))
+      );
+    }
+    return __tags.p({ class: "spd-desc-p" }, ...inline(block.text));
+  });
 }
 var Footer = () => __tags.footer(
   { class: "site-footer" },
@@ -201,7 +265,7 @@ var Footer = () => __tags.footer(
       __tags.div(
         { class: "footer-col" },
         __tags.h5({ class: "col-head" }, "Community"),
-        Link_default({ href: "https://github.com/valdemar-dev/elegance-js", class: "col-link" }, "GitHub")
+        __tags.a({ href: "https://github.com/valdemar-dev/elegance-js", class: "col-link", rel: "noopener noreferrer", target: "_blank" }, "GitHub")
       )
     )
   ),
@@ -229,7 +293,7 @@ var SpeedTestCard = (t, idx) => {
         __tags.span({}, "\xD7 requests/sec")
       )
     ),
-    __tags.p({ class: "spd-test-desc" }, t.desc),
+    __tags.div({ class: "spd-test-desc" }, ...renderDesc(t.desc)),
     __tags.div(
       { class: "spd-table" },
       __tags.div(

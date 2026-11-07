@@ -32,6 +32,7 @@ var Link = component({ __id: "NBeH2j0",
 var Link_default = Link;
 
 // pages/docs/[...filename]/components/Navbar.ts
+var GITHUB_URL = "https://github.com/valdemar-dev/elegance-js";
 var _docSearchIndex = null;
 async function loadSearchIndex() {
   if (_docSearchIndex !== null) return _docSearchIndex;
@@ -79,42 +80,68 @@ var DocsNavbar = component({ __id: "3C6OhqO",
     pinned: false,
     query: "",
     open: false,
-    results: []
+    results: [],
+    sidebarOpen: false
   },
-  onMount: (_, { pinned, query, open, results }) => {
-    const inputEl = document.querySelector(".nav-search-input");
-    if (!inputEl) return;
+  onMount: (_, { pinned, query, open, results, sidebarOpen }) => {
+    const shell = document.querySelector(".docs-shell");
+    const toggleBtn = document.querySelector(".nav-sidebar-toggle");
+    const setSidebar = (nextOpen) => {
+      shell?.classList.toggle("sidebar--open", nextOpen);
+      sidebarOpen.value = nextOpen;
+      toggleBtn?.setAttribute("aria-expanded", String(nextOpen));
+      document.body.style.overflow = nextOpen ? "hidden" : "";
+    };
     const handleScroll = () => {
       pinned.value = window.scrollY > 32;
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
     handleScroll();
-    inputEl.addEventListener("focus", async () => {
-      const idx = await loadSearchIndex();
-      if (query.value.trim()) {
-        results.value = searchIndex(idx, query.value);
-        open.value = results.value.length > 0;
-      }
-    });
-    inputEl.addEventListener("input", async () => {
-      const q = inputEl.value;
-      query.value = q;
-      if (!q.trim()) {
-        results.value = [];
+    const inputEl = document.querySelector(".nav-search-input");
+    if (inputEl) {
+      inputEl.addEventListener("focus", async () => {
+        const idx = await loadSearchIndex();
+        if (query.value.trim()) {
+          results.value = searchIndex(idx, query.value);
+          open.value = results.value.length > 0;
+        }
+      });
+      inputEl.addEventListener("input", async () => {
+        const q = inputEl.value;
+        query.value = q;
+        if (!q.trim()) {
+          results.value = [];
+          open.value = false;
+          return;
+        }
+        const idx = await loadSearchIndex();
+        results.value = searchIndex(idx, q);
+        open.value = true;
+      });
+    }
+    const handleDocumentClick = (e) => {
+      const target = e.target;
+      if (!target.closest(".nav-search-wrap")) {
         open.value = false;
+      }
+      if (target.closest(".nav-sidebar-toggle")) {
+        setSidebar(!shell?.classList.contains("sidebar--open"));
         return;
       }
-      const idx = await loadSearchIndex();
-      results.value = searchIndex(idx, q);
-      open.value = true;
-    });
-    document.addEventListener("click", (e) => {
-      if (!e.target.closest(".nav-search-wrap")) {
-        open.value = false;
+      if (target.closest(".sidebar-close")) {
+        setSidebar(false);
+        return;
       }
-    });
-    document.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+      if (target.classList.contains("sidebar-backdrop")) {
+        setSidebar(false);
+        return;
+      }
+      if (target.closest(".sidebar-link") && window.innerWidth < 900) {
+        setSidebar(false);
+      }
+    };
+    const handleKeydown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "k" && inputEl) {
         e.preventDefault();
         inputEl.focus();
         inputEl.select();
@@ -129,37 +156,41 @@ var DocsNavbar = component({ __id: "3C6OhqO",
         open.value = false;
         navigate(href);
       }
-      if (e.key === "Escape" && open.value) {
-        open.value = false;
-        inputEl.blur();
+      if (e.key === "Escape") {
+        if (open.value) {
+          open.value = false;
+          inputEl?.blur();
+        }
+        if (sidebarOpen.value) {
+          setSidebar(false);
+        }
       }
-    });
-    document.addEventListener("click", (e) => {
-      const btn = e.target.closest(".nav-sidebar-toggle");
-      if (!btn) return;
-      const shell = document.querySelector(".docs-shell");
-      const isOpen = shell?.classList.toggle("sidebar--open");
-      document.body.style.overflow = isOpen ? "hidden" : "";
-    });
-    document.addEventListener("click", (e) => {
-      if (!e.target.classList.contains("sidebar-backdrop")) return;
-      document.querySelector(".docs-shell")?.classList.remove("sidebar--open");
-      document.body.style.overflow = "";
-    });
-    document.addEventListener("click", (e) => {
-      const link2 = e.target.closest(".sidebar-link");
-      if (!link2) return;
-      if (window.innerWidth >= 768) return;
-      document.querySelector(".docs-shell")?.classList.remove("sidebar--open");
-      document.body.style.overflow = "";
-    });
+    };
+    const handleResize = () => {
+      if (window.innerWidth >= 900 && sidebarOpen.value) {
+        setSidebar(false);
+      }
+    };
+    document.addEventListener("click", handleDocumentClick);
+    document.addEventListener("keydown", handleKeydown);
+    window.addEventListener("resize", handleResize);
     return () => {
       window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleResize);
+      document.removeEventListener("click", handleDocumentClick);
+      document.removeEventListener("keydown", handleKeydown);
+      document.body.style.overflow = "";
     };
   },
-  view: ({ atoms: { pinned, query, open, results } }) => {
+  onNavigate: (_, { open, sidebarOpen }) => {
+    open.value = false;
+    sidebarOpen.value = false;
+    document.querySelector(".docs-shell")?.classList.remove("sidebar--open");
+    document.body.style.overflow = "";
+  },
+  view: ({ atoms: { pinned, query, open, results, sidebarOpen } }) => {
     return __tags.nav(
-      { class: pinned.value ? "nav nav--pinned" : "nav" },
+      { class: pinned.value ? "nav nav--pinned" : "nav", "aria-label": "Documentation navigation" },
       __tags.div(
         { class: "nav-wrap nav-wrap--docs" },
         /* ── Left: hamburger (mobile) + logo + context ── */
@@ -169,7 +200,9 @@ var DocsNavbar = component({ __id: "3C6OhqO",
           __tags.button(
             {
               class: "nav-sidebar-toggle",
-              "aria-label": "Toggle sidebar",
+              "aria-label": "Toggle documentation sidebar",
+              "aria-expanded": String(sidebarOpen.value),
+              "aria-controls": "docs-sidebar",
               type: "button"
             },
             __tags.svg(
@@ -268,18 +301,19 @@ var DocsNavbar = component({ __id: "3C6OhqO",
         ),
         __tags.div(
           { class: "nav-links" },
-          Link_default(
+          __tags.a(
             {
-              href: "https://github.com/valdemar-dev/elegance-js",
+              href: GITHUB_URL,
               class: "nav-gh",
               rel: "noopener noreferrer",
-              target: "_blank"
+              target: "_blank",
+              "aria-label": "Elegance on GitHub (opens in a new tab)"
             },
             __tags.svg(
               { width: 15, height: 15, viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" },
               __tags.path({ d: "M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" })
             ),
-            "GitHub"
+            __tags.span({ class: "nav-gh-label" }, "GitHub")
           )
         )
       )
@@ -346,7 +380,19 @@ async function DocsSidebar() {
     })
   );
   return __tags.aside(
-    { class: "docs-sidebar" },
+    { class: "docs-sidebar", id: "docs-sidebar" },
+    __tags.button(
+      {
+        class: "sidebar-close",
+        type: "button",
+        "aria-label": "Close documentation sidebar"
+      },
+      __tags.svg(
+        { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "aria-hidden": "true" },
+        __tags.line({ x1: 5, y1: 5, x2: 19, y2: 19 }),
+        __tags.line({ x1: 19, y1: 5, x2: 5, y2: 19 })
+      )
+    ),
     __tags.div(
       { class: "sidebar-inner" },
       ...groups.map(
@@ -379,15 +425,33 @@ onPageLoad(() => {
   const termEl = tip.querySelector(".concept-tooltip-term");
   const bodyEl = tip.querySelector(".concept-tooltip-body");
   let mx = 0, my = 0;
-  function reposition() {
+  let activeTerm = null;
+  function position(x, y) {
     const gap = 16;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
-    let x = mx + gap;
-    let y = my + gap;
-    if (x + tw > window.innerWidth - 8) x = mx - tw - gap;
-    if (y + th > window.innerHeight - 8) y = my - th - gap;
-    tip.style.left = x + "px";
-    tip.style.top = y + "px";
+    let left = x + gap;
+    let top = y + gap;
+    if (left + tw > window.innerWidth - 8) left = x - tw - gap;
+    if (top + th > window.innerHeight - 8) top = y - th - gap;
+    tip.style.left = Math.max(8, left) + "px";
+    tip.style.top = Math.max(8, top) + "px";
+  }
+  function reposition() {
+    position(mx, my);
+  }
+  function showTerm(el) {
+    termEl.textContent = el.dataset.conceptTerm ?? "";
+    bodyEl.textContent = el.dataset.conceptDef ?? "";
+    activeTerm = el;
+    tip.classList.add("concept-tooltip--visible");
+    const rect = el.getBoundingClientRect();
+    mx = rect.left + rect.width / 2;
+    my = rect.bottom;
+    position(rect.left, rect.bottom);
+  }
+  function hideTerm() {
+    tip.classList.remove("concept-tooltip--visible");
+    activeTerm = null;
   }
   function onMouseMove(e) {
     mx = e.clientX;
@@ -395,25 +459,40 @@ onPageLoad(() => {
     if (tip.classList.contains("concept-tooltip--visible")) reposition();
   }
   function onMouseEnter() {
-    termEl.textContent = this.dataset.conceptTerm ?? "";
-    bodyEl.textContent = this.dataset.conceptDef ?? "";
-    tip.classList.add("concept-tooltip--visible");
-    reposition();
+    showTerm(this);
   }
   function onMouseLeave() {
-    tip.classList.remove("concept-tooltip--visible");
+    hideTerm();
   }
+  function onTermClick(e) {
+    e.stopPropagation();
+    if (activeTerm === this) {
+      hideTerm();
+    } else {
+      showTerm(this);
+    }
+  }
+  function onDocumentClick(e) {
+    if (!e.target.closest(".concept-term")) hideTerm();
+  }
+  const isTouch = window.matchMedia("(hover: none)").matches;
   const terms = document.querySelectorAll(".concept-term");
   document.addEventListener("mousemove", onMouseMove, { passive: true });
+  document.addEventListener("click", onDocumentClick);
   terms.forEach((el) => {
     el.addEventListener("mouseenter", onMouseEnter);
     el.addEventListener("mouseleave", onMouseLeave);
+    if (isTouch) {
+      el.addEventListener("click", onTermClick);
+    }
   });
   return () => {
     document.removeEventListener("mousemove", onMouseMove);
+    document.removeEventListener("click", onDocumentClick);
     terms.forEach((el) => {
       el.removeEventListener("mouseenter", onMouseEnter);
       el.removeEventListener("mouseleave", onMouseLeave);
+      el.removeEventListener("click", onTermClick);
     });
   };
 });
@@ -426,6 +505,7 @@ async function Layout({ child }) {
       await DocsSidebar(),
       await child()
     ),
+    __tags.div({ class: "sidebar-backdrop", "aria-hidden": "true" }),
     __tags.div(
       { className: "concept-tooltip" },
       __tags.div({ className: "concept-tooltip-term" }),

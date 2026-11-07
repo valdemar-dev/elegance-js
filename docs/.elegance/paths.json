@@ -1,5 +1,5 @@
 {
-  "buildTime": 1792843034340,
+  "buildTime": 1794038438839,
   "routes": [
     {
       "pathname": "/",
@@ -12,8 +12,8 @@
         "pages/layout.ts"
       ],
       "sharedChunkPaths": [
-        "/chunks/chunk-ADESIFDG.js",
-        "/chunks/chunk-GUHGSQYQ.js"
+        "/chunks/chunk-55AWJO4A.js",
+        "/chunks/chunk-ADESIFDG.js"
       ],
       "cssPaths": [],
       "cacheKey": "route_index"
@@ -523,8 +523,8 @@
         "pages/layout.ts"
       ],
       "sharedChunkPaths": [
-        "/chunks/chunk-ADESIFDG.js",
-        "/chunks/chunk-GUHGSQYQ.js"
+        "/chunks/chunk-55AWJO4A.js",
+        "/chunks/chunk-ADESIFDG.js"
       ],
       "cssPaths": [],
       "cacheKey": "route_speed"

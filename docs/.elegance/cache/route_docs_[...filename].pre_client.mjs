@@ -27,7 +27,7 @@ async function loadConcepts() {
   return _concepts;
 }
 function wrapConcepts(nodes, concepts) {
-  const terms = Object.keys(concepts).sort((a, b) => b.length - a.length);
+  const terms = Object.keys(concepts).sort((a2, b) => b.length - a2.length);
   if (!terms.length) return nodes;
   const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(`\\b(${escaped.join("|")})\\b`, "gi");
@@ -126,7 +126,13 @@ function parseInline(text, concepts = {}) {
           flush();
           const linkText = text.slice(i + 1, closeB);
           const url = text.slice(closeB + 2, closeP);
-          result.push(Link_default({ href: url, class: "doc-link" }, linkText));
+          const isExternal = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url);
+          result.push(isExternal ? __tags.a({
+            href: url,
+            class: "doc-link",
+            rel: "noopener noreferrer",
+            target: "_blank"
+          }, linkText) : Link_default({ href: url, class: "doc-link" }, linkText));
           i = closeP + 1;
           continue;
         }
