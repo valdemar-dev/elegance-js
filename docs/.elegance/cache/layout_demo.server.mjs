@@ -46,7 +46,7 @@ var metadata = () => [
   __tags.meta({ name: "viewport", content: "width=device-width, initial-scale=1.0" })
 ];
 function Layout({ child: Child }) {
-  return __tags.div(["mashallah this is the layout:", Header(), Link_default({ href: "/" }, ["layout link"]), Child(), "layout end here ", layout_import_default]);
+  return __tags.div(["mashallah this is the layout:", Header(), Link_default({ href: "/" }, ["layout link"]), Child(), "layout end here", layout_import_default]);
 }
 export {
   Layout as default,
