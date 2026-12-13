@@ -821,7 +821,6 @@ async function loadPage(
     } catch {}
 
     patchHead(doc.head);
-    syncOptions(document.documentElement, doc.documentElement);
     syncOptions(document.body, doc.body);
     morphKids(document.body, doc.body);
 
