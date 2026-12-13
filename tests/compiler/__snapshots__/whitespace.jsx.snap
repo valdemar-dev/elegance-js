@@ -7,5 +7,5 @@ export default function Whitespace() {
 }
 
 export function Inline() {
-    return p(["hi there: ", b(["bold"])]);
+    return p(["hi   there: ", b(["bold"])]);
 }

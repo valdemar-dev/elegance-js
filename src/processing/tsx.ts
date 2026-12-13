@@ -1,5 +1,6 @@
 import { parseSync } from "oxc-parser";
 import { type Edit, applyEdits, forEachChild } from "./oxc";
+import { decodeEntities } from "./entities";
 
 function getTagName(nameNode: any, src: string): string {
     if (nameNode.type === "JSXIdentifier") return nameNode.name;
@@ -9,15 +10,18 @@ function getTagName(nameNode: any, src: string): string {
 }
 
 function processJSXText(raw: string): string | null {
-    const lines = raw.split("\n");
-    const text = lines.map(l => l.trim()).filter(Boolean).join(" ").replace(/[ \t]+/g, " ");
+    const lines = raw.split(/\r\n|\r|\n|\u2028|\u2029/);
+    const text = lines
+        .map((line, i) => {
+            if (i > 0) line = line.trimStart();
+            if (i < lines.length - 1) line = line.trimEnd();
 
-    if (!text) return /^[ \t]+$/.test(raw) ? " " : null;
+            return line;
+        })
+        .filter(Boolean)
+        .join(" ");
 
-    const leading = lines[0]!.trim() !== "" && /^[ \t]/.test(raw) ? " " : "";
-    const trailing = lines[lines.length - 1]!.trim() !== "" && /[ \t]$/.test(raw) ? " " : "";
-
-    return leading + text + trailing;
+    return text ? decodeEntities(text) : null;
 }
 
 function convertJSXNode(node: any, src: string): string {
@@ -83,7 +87,7 @@ function convertJSXElement(node: any, src: string): string {
             if (attr.value === null) {
                 parts.push(`${key}: true`);
             } else if (attr.value.type === "StringLiteral" || attr.value.type === "Literal") {
-                parts.push(`${key}: ${src.slice(attr.value.start, attr.value.end)}`);
+                parts.push(`${key}: ${JSON.stringify(decodeEntities(attr.value.value))}`);
             } else if (attr.value.type === "JSXExpressionContainer") {
                 const expr = attr.value.expression;
 

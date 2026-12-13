@@ -6,3 +6,6 @@ also in JSX mode, do no all_tags -> __tags rewrite, it's wasted energy. we'll ju
 
 why is pre_client so big for the index route??? is DCE not being run?
 this is a static page, this should not happen
+
+
+no doctype-level change's are supported rn, so we can't do lang="" yet.
