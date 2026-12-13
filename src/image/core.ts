@@ -51,8 +51,15 @@ export interface ImageVariant {
 
 export const imageVariants = new Map<string, ImageVariant>();
 
-export function registerVariant(src: string, width: number, format: ImageFormat, quality: number): string {
-    const url = variantUrl(src, width, format, quality);
+export function registerVariant(
+    src: string,
+    width: number,
+    format: ImageFormat,
+    quality: number,
+    outDir = defaultImageConfig.outDir,
+    sourceHash = "",
+): string {
+    const url = variantUrl(src, width, format, quality, outDir, sourceHash);
 
     if (!imageVariants.has(url)) {
         imageVariants.set(url, { src, width, format, quality, url });
@@ -67,9 +74,10 @@ export function variantUrl(
     format: ImageFormat,
     quality: number,
     outDir = defaultImageConfig.outDir,
+    sourceHash = "",
 ): string {
     const hash = createHash("sha256")
-        .update(`${src}\x00${width}\x00${format}\x00${quality}`)
+        .update(`${src}\x00${width}\x00${format}\x00${quality}\x00${sourceHash}`)
         .digest("hex")
         .slice(0, 12);
 

@@ -8,6 +8,16 @@ import type { CssConfig } from "../css/core";
 
 export type { CssConfig, CssTransformer, CssModulesConfig } from "../css/core";
 
+export type DocumentAttributes = Record<string, string | number | boolean | null | undefined>;
+
+export type DocumentConfig = {
+    lang?: string;
+    dir?: string;
+    doctype?: string;
+    htmlAttributes?: DocumentAttributes;
+    bodyAttributes?: DocumentAttributes;
+};
+
 type ClientOptions = {
     viewTransitions?: boolean,
 };

@@ -1,31 +1,31 @@
 
 /**
- * This is a custom component. It's re-usable, and most of it's code is shipped to the browser.
- * It's view function is called to generate the displayed HTML.
- * 
- * Each component can have atoms, which are per-instance reactive variables.
- * 
- * Whenever a component's atoms' value updates, the component re-calls view.
+ * This is a custom component. It is reusable, and most of its code is
+ * shipped to the browser. Its view function generates the displayed HTML.
+ *
+ * Components can have atoms, which are per-instance reactive variables.
+ * Whenever a component atom changes, that component calls view again.
  */
 const Counter = component({
     atoms: {
         counter: 0,
     },
-    view({ atoms: { counter }}) {
-        return <button>Counter is at: {counter.value}</button>
+    view({ atoms: { counter } }) {
+        return <button onClick={() => counter.value++}>
+            Counter is at: {counter.value}
+        </button>;
     },
 });
 
 /**
- * This is a global atom. Unlike component atoms, it is not instance-specific.
- * 
- * Any component that references a global atom's value in it's view method will be re-drawn after the atom changes value.
+ * This is a global atom. Unlike component atoms, it is shared by every
+ * component that reads it.
  */
 const welcomeMessage = atom("Welcome to Elegance!");
 
 /**
- * This is a page constructor function, it is called during the render of this page. Whatever it returns is the displayed <body> of the page.
- * The content in it is considered server-side safe.
+ * This is a page constructor. It runs on the server during render, and
+ * whatever it returns becomes the body of the page.
  */
 export default function Page() {
     return <div>
@@ -37,17 +37,15 @@ export default function Page() {
             Edit page.tsx to get started.
         </p>
 
-        <Counter/>
-    </div>
+        {Counter()}
+    </div>;
 }
 
 /**
- * This function generates the given page's metadata, like title, stylesheets links, etc.
- * 
- * This metadata accumulates from the root layout downward.
+ * Metadata is merged into <head>, from the root layout downward.
  */
 export function metadata() {
     return [
-        <title>The real fun begins now!</title>
-    ]
+        <title>The real fun begins now!</title>,
+    ];
 }

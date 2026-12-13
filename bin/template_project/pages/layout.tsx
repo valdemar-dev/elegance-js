@@ -1,16 +1,25 @@
 
 /**
  * This is the root layout of your site.
- * 
- * Each directory can have 1 layout, and they apply recursively.
- * A layout is used to *wrap* the HTML of a page.
- * 
- * It's commonly used for shared UI elements like navbars.
- * 
- * Each layout should use `<Child/>` to denote where the next layout / page will go.
+ *
+ * Each directory can have one layout, and it applies recursively.
+ * A layout wraps the page or the next layout below it.
+ *
+ * Use the `child` function where the inner content should render.
  */
-export default async function Layout({ child: Child }: { child: () => Promise<VirtualNode> }) {
-    return <div>
-        <Child/>
-    </div>
+
+export const document = {
+    lang: "en",
+};
+
+export function metadata() {
+    return [
+        <link rel="stylesheet" href="/index.css" />,
+    ];
+}
+
+export default function Layout({ child }: { child: () => VirtualNode }) {
+    return <div class="site-shell">
+        {child()}
+    </div>;
 }

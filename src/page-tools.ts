@@ -13,8 +13,8 @@ export interface RouteInfo {
 
 export function pathnameFromFile(filePath: string): string {
     const withoutExt = filePath.replace(/\.[^.]+$/, "");
-    const rel        = relative(PAGES_DIR, withoutExt);
-    const normalized = rel.replace(/[\\/]?index$/, "") || "index";
+    const rel        = relative(PAGES_DIR, withoutExt).replace(/\\/g, "/");
+    const normalized = rel.replace(/(?:^|\/)index$/, "") || "index";
     return normalized === "index" ? "/" : `/${normalized}`;
 }
 
@@ -86,8 +86,29 @@ export function hasSlugSegment(pathname: string): boolean {
 /**
  * this resolves slugs that have multiple parts properly.
  */
+const UNSAFE_SLUG_RE = /[\\"'<>?#%]/;
+
+function isUnsafeSlugPart(part: string): boolean {
+    if (part === "." || part === ".." || UNSAFE_SLUG_RE.test(part)) return true;
+
+    for (let i = 0; i < part.length; i++) {
+        const code = part.charCodeAt(i);
+
+        if (code < 32 || code === 127) return true;
+    }
+
+    return false;
+}
+
 export function resolveEnumeratedPath(routePathname: string, slug: string): string {
-    const parts = slug.split("/").filter(Boolean);
+    const parts = slug.split("/").filter(Boolean).map((part) => {
+        if (isUnsafeSlugPart(part)) {
+            throw new Error(`Invalid enumerated route path segment: ${JSON.stringify(part)}`);
+        }
+
+        return part;
+    });
+
     let partIdx = 0;
 
     const segments = routePathname.split("/").map((seg) => {
@@ -122,7 +143,9 @@ export function resolveEnumeratedPath(routePathname: string, slug: string): stri
 }
 
 export function sanitize(pathname: string): string {
-    return pathname.replace(/\//g, "_") || "index";
+    if (!pathname) return "index";
+
+    return Buffer.from(pathname, "utf8").toString("base64url");
 }
 
 export const eleganceTsxPlugin: esbuild.Plugin = {

@@ -4,7 +4,7 @@
   "type": "module",
   "main": "dist/user-utils.js",
   "bin": {
-    "bootstrap": "./bin/bootstrap.js",
+    "elegance-bootstrap": "./bin/elegance-bootstrap.js",
     "elegance": "./bin/run.js",
     "elegance-export": "./bin/export.js"
   },

@@ -363,6 +363,7 @@ interface ChunkComponentInfo {
 }
 
 const chunkComponentInfoCache = new Map<string, { mtimeMs: number; info: ChunkComponentInfo | null }>();
+const chunkComponentInfoPending = new Set<string>();
 
 function loadChunkComponentInfo(chunkPath: string): ChunkComponentInfo | null {
     let stat: { mtimeMs: number };
@@ -374,6 +375,9 @@ function loadChunkComponentInfo(chunkPath: string): ChunkComponentInfo | null {
 
     const cached = chunkComponentInfoCache.get(chunkPath);
     if (cached && cached.mtimeMs === stat.mtimeMs) return cached.info;
+    if (chunkComponentInfoPending.has(chunkPath)) return null;
+
+    chunkComponentInfoPending.add(chunkPath);
 
     let info: ChunkComponentInfo | null = null;
     try {
@@ -521,6 +525,8 @@ function loadChunkComponentInfo(chunkPath: string): ChunkComponentInfo | null {
         info = { cidToExport, allCids, chunkDeps };
     } catch {
         info = null;
+    } finally {
+        chunkComponentInfoPending.delete(chunkPath);
     }
 
     chunkComponentInfoCache.set(chunkPath, { mtimeMs: stat.mtimeMs, info });
@@ -1638,6 +1644,14 @@ export function transformChunk(source: string, filePath: string, bannedGlobs?: s
     const ast = parseSync(filePath, source, { sourceType: "module" });
     const { sharedEdits, clientOnlyEdits } = collectTransformEdits(source, ast, filePath);
 
+    if (ast.comments?.some((c: any) => c.type === "Line" && (c.value as string).trim() === "!no-bundle")) {
+        throw richError({
+            title: "Server Only Declaration",
+            cause: `\\A declaration marked //!no-bundle was included in a client chunk.`,
+            doShowStack: false,
+        });
+    }
+
     if (bannedGlobs?.length || ast.comments?.some((c: any) => c.type === "Line" && (c.value as string).trim() === "!no-bundle-file")) {
         const markers = buildSourcePathMarkers(ast);
         const bannedDirs = new Set<string>();
@@ -1666,7 +1680,71 @@ export function transformChunk(source: string, filePath: string, bannedGlobs?: s
         }
     }
 
-    return applyEdits(source, [...sharedEdits, ...clientOnlyEdits]);
+    return clientizeServerActions(applyEdits(source, [...sharedEdits, ...clientOnlyEdits]));
+}
+
+function findServerActionId(obj: any): string | null {
+    if (!obj || obj.type !== "ObjectExpression") return null;
+
+    for (const prop of obj.properties ?? []) {
+        if (
+            prop.type === "Property" &&
+            prop.key?.type === "Identifier" &&
+            prop.key.name === "id" &&
+            (prop.value?.type === "Literal" || prop.value?.type === "StringLiteral") &&
+            typeof prop.value.value === "string"
+        ) {
+            return prop.value.value;
+        }
+    }
+
+    return null;
+}
+
+function clientizeServerActions(source: string): string {
+    let ast: any;
+    try {
+        ast = parseSync("client-chunk.js", source, { sourceType: "module" });
+    } catch {
+        return source;
+    }
+
+    const edits: Edit[] = [];
+
+    const visit = (node: any): void => {
+        if (!node || typeof node !== "object" || typeof node.type !== "string") return;
+
+        if (
+            node.type === "VariableDeclarator" &&
+            node.init?.type === "CallExpression" &&
+            node.init.callee?.type === "Identifier" &&
+            node.init.callee.name === "serverAction"
+        ) {
+            const id = findServerActionId(node.init.arguments?.[0]);
+
+            if (!id) {
+                throw richError({
+                    title: "Invalid Server Action",
+                    cause: "A serverAction() call in a client chunk was missing its generated id.",
+                    doShowStack: false,
+                });
+            }
+
+            edits.push({
+                start: node.init.start,
+                end: node.init.end,
+                replacement: `(...args) => _action(${JSON.stringify(id)}, args[0])`,
+            });
+
+            return;
+        }
+
+        forEachChild(node, visit);
+    };
+
+    visit(ast.program);
+
+    return applyEdits(source, edits);
 }
 
 export function serializePropValue(value: unknown): string {
@@ -2171,7 +2249,7 @@ export function generateLayoutBundle(
         return preClientCode;
     }
 
-    const replaced = applyServerActionCallReplacements(preClientCode, ast);
+    const replaced = clientizeServerActions(applyServerActionCallReplacements(preClientCode, ast));
 
     let bundleSource = preClientCode;
     let bundleAst    = ast;
@@ -2260,16 +2338,7 @@ const syntheticBundleDceCache = new Map<string, string>();
 const SYNTHETIC_BUNDLE_DCE_MAX = 256;
 
 function getDceCacheKey(finalSource: string): string {
-    let h1 = 0x811c9dc5, h2 = 0x01000193;
-
-    for (let i = 0; i < finalSource.length; i++) {
-        const c = finalSource.charCodeAt(i);
-        
-        h1 = (h1 ^ c) * 0x01000193 >>> 0;
-        h2 = (h2 + c) * 0x85ebca6b >>> 0;
-    }
-    
-    return h1.toString(36) + ":" + h2.toString(36);
+    return createHash("sha256").update(finalSource).digest("base64url");
 }
 
 function syntheticBundleCacheKey(preClientCode: string, layoutCacheKeys: string[]): string {
@@ -2289,7 +2358,7 @@ function computeSyntheticBundleStaticParts(
         return null;
     }
 
-    const replaced = applyServerActionCallReplacements(preClientCode, ast);
+    const replaced = clientizeServerActions(applyServerActionCallReplacements(preClientCode, ast));
 
     let bundleSource = preClientCode;
     let bundleAst    = ast;

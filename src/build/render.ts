@@ -1,4 +1,5 @@
 import type { RouteInfo } from "../page-tools";
+import type { DocumentConfig } from "../types/config";
 import { hookGlobals } from "../globals";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -44,6 +45,9 @@ const SELF_CLOSING_TAGS = new Set([
     "input", "link", "meta", "source", "track", "wbr",
 ]);
 
+const TAG_NAME_RE = /^[A-Za-z][A-Za-z0-9:._-]*$/;
+const ATTR_NAME_RE = /^[A-Za-z_:][A-Za-z0-9:._-]*$/;
+
 function flattenVNodes(into: VirtualNode[], vs: VirtualNode[]): void {
     for (const v of vs) {
         if (v === null || v === false || v === undefined) continue;
@@ -72,8 +76,58 @@ function cssLinkTags(cssPaths: string[] | undefined): string {
     }
     
     return cssPaths.map(href => 
-        `<link rel="stylesheet" href="${href}">`
+        `<link rel="stylesheet" href="${escapeHtml(href)}">`
     ).join("\n  ");
+}
+
+function preloadTags(paths: string[] | undefined): string {
+    if (!paths || paths.length === 0) return "";
+
+    return paths.map(src => `<link rel="modulepreload" href="${escapeHtml(src)}">`).join("\n  ");
+}
+
+function escapeInlineScript(code: string): string {
+    return code.replace(/<\/script/gi, "<\\/script");
+}
+
+const DEFAULT_DOCTYPE = "<!DOCTYPE html>";
+const DOCTYPE_RE = /^<!DOCTYPE\s+[^<>]+>$/i;
+
+function renderAttributeString(attributes?: Record<string, unknown>): string {
+    if (!attributes) return "";
+
+    let out = "";
+
+    for (const [name, value] of Object.entries(attributes)) {
+        if (value === undefined || value === null || value === false) continue;
+        if (!ATTR_NAME_RE.test(name)) continue;
+
+        if (value === true) out += ` ${name}=""`;
+        else out += ` ${name}="${escapeHtml(String(value))}"`;
+    }
+
+    return out;
+}
+
+function documentDoctype(config?: DocumentConfig): string {
+    const doctype = config?.doctype ?? DEFAULT_DOCTYPE;
+
+    if (!DOCTYPE_RE.test(doctype)) throw new Error(`Invalid document doctype: ${JSON.stringify(doctype)}`);
+
+    return doctype;
+}
+
+function documentHtmlAttributes(config?: DocumentConfig): string {
+    const attributes: Record<string, unknown> = { ...config?.htmlAttributes };
+
+    if (config?.lang !== undefined) attributes.lang = config.lang;
+    if (config?.dir !== undefined) attributes.dir = config.dir;
+
+    return renderAttributeString(attributes);
+}
+
+function documentBodyAttributes(config?: DocumentConfig): string {
+    return renderAttributeString(config?.bodyAttributes);
 }
 
 export async function generatePageHTML(
@@ -84,6 +138,7 @@ export async function generatePageHTML(
     ctx: RenderContext,
     extraScripts?: string[],
     cssPaths?: string[],
+    documentConfig?: DocumentConfig,
 ): Promise<GeneratePageHtmlResult> {
     const bodyBuilder = new HtmlBuilder();
     await renderTopLevel(pageRoot, bodyBuilder, ctx);
@@ -98,19 +153,19 @@ export async function generatePageHTML(
     const hydrationPayload = JSON.stringify({ atoms: getAtomSnapshot(ctx) }).replace(/</g, "\\u003c");
     const bodyHtml = bodyBuilder.join();
 
-    const fullHtml = `<!DOCTYPE html>
-<html>
+    const fullHtml = `${documentDoctype(documentConfig)}
+<html${documentHtmlAttributes(documentConfig)}>
 <head>
   <meta charset="UTF-8">
   <link rel="modulepreload" href="/client.js">
-  <link rel="modulepreload" href="${bundleSrc}">
+  <link rel="modulepreload" href="${escapeHtml(bundleSrc)}">
   ${cssLinkTags(cssPaths)}
-  ${(extraScripts || []).map(src => `<link rel="modulepreload" href="${src}">`).join('')}
+  ${preloadTags(extraScripts)}
   <script type="module" src="/client.js"></script>
-  <script data-pathname="${route.pathname}" type="module" data-bundle="true" src="${bundleSrc}"></script>
+  <script data-pathname="${escapeHtml(route.pathname)}" type="module" data-bundle="true" src="${escapeHtml(bundleSrc)}"></script>
   ${headBuilder.join()}
 </head>
-<body>
+<body${documentBodyAttributes(documentConfig)}>
   ${bodyHtml}
   <script data-tag="iav" type="application/json">${hydrationPayload}</script>
 </body>
@@ -123,9 +178,11 @@ export async function generateDynamicPageHTML(
     pageRoot: VirtualNode,
     metaNodes: VirtualNode[],
     route: RouteInfo,
-    getClientCode: () => string,
+    getClientCode: () => Promise<string>,
     ctx: RenderContext,
     cssPaths?: string[],
+    extraScripts?: string[],
+    documentConfig?: DocumentConfig,
 ): Promise<string> {
     const bodyBuilder = new HtmlBuilder();
     const bodyResult = renderTopLevel(pageRoot, bodyBuilder, ctx);
@@ -138,21 +195,22 @@ export async function generateDynamicPageHTML(
         headBuilder.append("\n");
     }
 
-    const clientCode = getClientCode();
+    const clientCode = escapeInlineScript(await getClientCode());
     const hydrationPayload = JSON.stringify({ atoms: getAtomSnapshot(ctx) }).replace(/</g, "\\u003c");
 
-    return `<!DOCTYPE html>
-<html>
+    return `${documentDoctype(documentConfig)}
+<html${documentHtmlAttributes(documentConfig)}>
 <head>
   <meta charset="UTF-8">
   <link rel="modulepreload" href="/client.js">
   ${cssLinkTags(cssPaths)}
+  ${preloadTags(extraScripts)}
   ${headBuilder.join()}
   <script type="module" src="/client.js"></script>
 </head>
-<body>
+<body${documentBodyAttributes(documentConfig)}>
   ${bodyBuilder.join()}
-  <script data-pathname="${route.pathname}" type="text/plain" data-bundle="true" id="__dyn_bundle">${clientCode}</script>
+  <script data-pathname="${escapeHtml(route.pathname)}" type="text/plain" data-bundle="true" id="__dyn_bundle">${clientCode}</script>
   <script data-tag="iav" type="application/json">${hydrationPayload}</script>
 </body>
 </html>`;
@@ -247,6 +305,11 @@ function renderElement(
     ctx: RenderContext,
 ): void | Promise<void> {
     const tag = element.tag;
+
+    if (!TAG_NAME_RE.test(tag)) {
+        throw new Error(`Invalid element tag name: ${JSON.stringify(tag)}`);
+    }
+
     let open = `<${tag}`;
 
     if (ctx.insideComponentDepth === 0) {
@@ -267,11 +330,15 @@ function renderElement(
 
         const htmlOptionName = optionName === "className" ? "class" : optionName;
 
+        if (!ATTR_NAME_RE.test(htmlOptionName)) continue;
+
         if (typeof value === "boolean") {
-            if (value) open += ` ${htmlOptionName}=""`;
+            const stringy = htmlOptionName.startsWith("aria-") || htmlOptionName.startsWith("data-");
+
+            if (stringy) open += ` ${htmlOptionName}="${value}"`;
+            else if (value) open += ` ${htmlOptionName}=""`;
             continue;
         }
-        if (value === "false") continue;
 
         const raw = value && typeof value === "object"
             ? Object.entries(value).map(([k, sv]) => `${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}:${sv}`).join(";")

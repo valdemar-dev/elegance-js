@@ -1,7 +1,8 @@
 
 /**
  * This is the Elegance config.
- * The default values should be mostly acceptible, but you can check the typedef of `EleganceConfig` below to see which fields you can adjust.
+ * The defaults are usually fine; adjust the options exposed by the
+ * `EleganceConfig` type when needed.
  */
 export const config: EleganceConfig = {
     output: {

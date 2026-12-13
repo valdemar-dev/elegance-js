@@ -120,7 +120,7 @@ const onPageLoad = (cb: ((...args: any) => any), options: PageLoadOptions = {}) 
 
 function runPageCleanup() {
     for (const [scope, fns] of cleanupFns) {
-        if (!loc.pathname.startsWith(scope)) {
+        if (scope === "/" || !loc.pathname.startsWith(scope)) {
             fns.forEach(f => f());
             cleanupFns.delete(scope);
         }
@@ -135,7 +135,14 @@ function runPageCallbacks() {
 
         if (unscoped) {
             const cleanup = cb();
-            if (typeof cleanup === "function") cleanupFns.get("/")?.push(cleanup);
+
+            if (typeof cleanup === "function") {
+                let list = cleanupFns.get("/");
+
+                if (!list) cleanupFns.set("/", list = []);
+                list.push(cleanup);
+            }
+
             continue;
         }
 
@@ -193,8 +200,12 @@ globalThis.__navCallbacks = [];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SVG_TAGS = new Set("svg path circle polygon polyline rect line g text tspan defs use clipPath mask linearGradient radialGradient stop ellipse image symbol marker pattern filter feGaussianBlur feOffset feMerge feMergeNode title desc foreignObject switch view".split(" "));
+const TAG_NAME_RE = /^[A-Za-z][A-Za-z0-9:._-]*$/;
+const ATTR_NAME_RE = /^[A-Za-z_:][A-Za-z0-9:._-]*$/;
 
 function createEl(tag: string): Element {
+    if (!TAG_NAME_RE.test(tag)) throw new Error(`Invalid element tag name: ${JSON.stringify(tag)}`);
+
     return SVG_TAGS.has(tag)
         ? doc.createElementNS(SVG_NS, tag)
         : doc.createElement(tag);
@@ -207,21 +218,31 @@ function applyOptions(el: Element, options: Record<string, unknown>, owner: any,
         if (key.startsWith("on") && typeof v === "function") {
             globalThis.__bind(el, key.slice(2).toLowerCase(), v, owner);
         } else if (!isHydrate) {
+            if (!ATTR_NAME_RE.test(key)) continue;
+
             if (v === undefined || v === null) { 
                 if (el.hasAttribute(key)) el.removeAttribute(key); 
                 continue; 
             }
+
             if (typeof v === "boolean") {
-                el.toggleAttribute(key, v);
-            }
-            else if (v !== "false") {
-                const s = v && typeof v === "object" ? Object.entries(v).map(([k, sv]) => `${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}:${sv}`).join(";") : String(v);
-            
-                if (key === "value" && (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
-                    (el as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = v as string;
-                } else if (ga(el, key) !== s) {
-                    el.setAttribute(key, s);
+                if (key.startsWith("aria-") || key.startsWith("data-")) {
+                    const s = String(v);
+
+                    if (ga(el, key) !== s) el.setAttribute(key, s);
+                } else {
+                    el.toggleAttribute(key, v);
                 }
+
+                continue;
+            }
+
+            const s = v && typeof v === "object" ? Object.entries(v).map(([k, sv]) => `${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}:${sv}`).join(";") : String(v);
+
+            if (key === "value" && (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+                (el as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = v as string;
+            } else if (ga(el, key) !== s) {
+                el.setAttribute(key, s);
             }
         }
     }
@@ -794,12 +815,13 @@ async function loadPage(
         doc = await fetchDoc(url);
     }
 
-    const hyd = qs(doc, 'script[data-tag="hydration"]');
+    const hyd = qs(doc, 'script[data-tag="iav"]') ?? qs(doc, 'script[data-tag="hydration"]');
     if (hyd) try {
         globalThis.__initialAtomValues = JSON.parse(hyd.textContent || "{}").atoms || {};
     } catch {}
 
     patchHead(doc.head);
+    syncOptions(document.documentElement, doc.documentElement);
     syncOptions(document.body, doc.body);
     morphKids(document.body, doc.body);
 

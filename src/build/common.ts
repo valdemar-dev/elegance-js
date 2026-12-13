@@ -16,6 +16,7 @@ import { hookGlobals } from "../globals";
 hookGlobals();
 
 import type { RouteInfo } from "../page-tools";
+import type { DocumentConfig } from "../types/config";
 
 import {
     readFile,
@@ -132,6 +133,7 @@ export interface CompiledRoute {
     buildCallbacks:       Array<() => Promise<void>>;
     publishFiles:         Array<PublishEntry>;
     atomSeeds:            Array<{ id: string; initial: any }>;
+    document?:            DocumentConfig | undefined;
 }
 
 export interface CompiledLayout extends CompiledRoute {}
@@ -153,13 +155,13 @@ export function pageCacheKey(pathname: string): CacheKey {
 }
 
 export function layoutFileCacheKey(layoutPath: string): CacheKey {
-    let s = sanitize(relative(PAGES_DIR, layoutPath).replace(/\.tsx?$/, ""));
-    if (s.endsWith("_layout")) s = s.slice(0, -7);
-    return `layout_${s}` as CacheKey;
+    const rel = relative(PAGES_DIR, layoutPath).replace(/\.tsx?$/, "").replace(/\\/g, "/");
+    return `layout_${sanitize(rel)}` as CacheKey;
 }
 
 export function statusCodeCacheKey(filePath: string): CacheKey {
-    return `statusCode_${sanitize(relative(PAGES_DIR, filePath).replace(/\.tsx?$/, ""))}` as CacheKey;
+    const rel = relative(PAGES_DIR, filePath).replace(/\.tsx?$/, "").replace(/\\/g, "/");
+    return `statusCode_${sanitize(rel)}` as CacheKey;
 }
 
 export function serverMjsPath(key: CacheKey):     string { return join(CACHE_DIR, `${key}.server.mjs`); }
@@ -177,10 +179,11 @@ export interface MiddlewareEntry {
 }
 
 export interface StatusCodePageEntry {
-    pageFile:        string;
-    layouts:         string[];
-    layoutCacheKeys: CacheKey[];
-    cacheKey:        CacheKey;
+    pageFile:         string;
+    layouts:          string[];
+    layoutCacheKeys:  CacheKey[];
+    cacheKey:         CacheKey;
+    sharedChunkPaths: string[];
 }
 
 export interface RouteEntryBase {
@@ -606,7 +609,10 @@ export async function findAndCacheStatusCodePages(): Promise<StatusCodePageEntry
     await walk(PAGES_DIR);
     if (candidates.length === 0) return [];
 
-    await mkdir(CACHE_DIR, { recursive: true });
+    await Promise.all([
+        mkdir(CACHE_DIR, { recursive: true }),
+        mkdir(join(DIST_DIR, "chunks"), { recursive: true }),
+    ]);
 
     const settled = await Promise.allSettled(
         candidates.map(async ({ full, dir }) => {
@@ -631,7 +637,14 @@ export async function findAndCacheStatusCodePages(): Promise<StatusCodePageEntry
 
             await Promise.all(
                 layoutKeys.map(async (lk, i) => {
-                    if (existsSync(clientMjsPath(lk))) return;
+                    if (existsSync(clientMjsPath(lk))) {
+                        if (!existsSync(chunkClientPath(lk))) {
+                            await copyFile(clientMjsPath(lk), chunkClientPath(lk)).catch(() => {});
+                        }
+
+                        return;
+                    }
+
                     const { preClientCode } = compiled.get(lk) ?? {};
                     if (!preClientCode) return;
                     const bannedGlobs = await computeBannedGlobs();
@@ -648,10 +661,11 @@ export async function findAndCacheStatusCodePages(): Promise<StatusCodePageEntry
             await writeFile(preClientMjsPath(cacheKey), pagePreClient);
 
             return {
-                pageFile:        full,
+                pageFile:         full,
                 layouts,
-                layoutCacheKeys: layoutKeys,
+                layoutCacheKeys:  layoutKeys,
                 cacheKey,
+                sharedChunkPaths: layoutKeys.map(lk => `/chunks/${lk}.client.mjs`),
             } satisfies StatusCodePageEntry;
         }),
     );
@@ -743,6 +757,9 @@ export async function transpileAllRoutes(
         splitting:   true,
         minify:      false,
         metafile:    true,
+        platform:    "browser",
+        target:      "es2020",
+        treeShaking: true,
     });
 
     const clientOutputs = await readdir(clientTmpOut);
@@ -752,6 +769,43 @@ export async function transpileAllRoutes(
     );
 
     const metaOutputs = buildResult.metafile?.outputs ?? {};
+    const outputByStem = new Map<string, string>();
+    const chunkStems = new Set(chunkFiles.map(f => basename(f, ".js")));
+
+    for (const outPath of Object.keys(metaOutputs)) {
+        if (outPath.endsWith(".js")) outputByStem.set(basename(outPath, ".js"), outPath);
+    }
+
+    function collectStaticChunks(stem: string, into: Set<string>, seen: Set<string>): void {
+        if (seen.has(stem)) return;
+        seen.add(stem);
+
+        const outPath = outputByStem.get(stem);
+        if (!outPath) return;
+
+        for (const imp of metaOutputs[outPath]?.imports ?? []) {
+            if (imp.external || imp.kind === "dynamic-import" || !imp.path.endsWith(".js")) continue;
+
+            const depStem = basename(imp.path, ".js");
+
+            if (chunkStems.has(depStem)) into.add(`${depStem}.js`);
+            if (outputByStem.has(depStem)) collectStaticChunks(depStem, into, seen);
+        }
+    }
+
+    function preloadsFor(pageKey: CacheKey, layoutKeys: CacheKey[]): string[] {
+        const files = new Set<string>();
+        const seen = new Set<string>();
+
+        for (const lk of layoutKeys) {
+            files.add(`${lk}.client.mjs`);
+            collectStaticChunks(lk, files, seen);
+        }
+
+        collectStaticChunks(pageKey, files, seen);
+
+        return [...files].map(f => `/chunks/${f}`);
+    }
 
     // metafile output paths are relative to the cwd
     const cssBundleByEntry = new Map<string, string>();
@@ -780,8 +834,10 @@ export async function transpileAllRoutes(
     const bannedGlobs = await computeBannedGlobs();
 
     await Promise.all(chunkFiles.map(async (chunkFile) => {
-        const raw       = await readFile(join(clientTmpOut, chunkFile), "utf-8");
-        const processed = transformChunk(await resolveImagesInSource(raw, chunkFile), chunkFile, bannedGlobs);
+        const raw = await readFile(join(clientTmpOut, chunkFile), "utf-8");
+        let processed = transformChunk(await resolveImagesInSource(raw, chunkFile), chunkFile, bannedGlobs);
+
+        if (minify) processed = await minifyCode(processed);
 
         chunkUrlMap.set(`./${chunkFile}`, `/chunks/${chunkFile}`);
         await writeFile(join(chunksDir, chunkFile), processed);
@@ -793,8 +849,12 @@ export async function transpileAllRoutes(
         const escapedKeys = [...chunkUrlMap.keys()].map(
             k => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
         );
-        const chunkRe = new RegExp(escapedKeys.join("|"), "g");
-        replaceChunkUrls = (code: string) => code.replace(chunkRe, m => chunkUrlMap.get(m)!);
+        const chunkRe = new RegExp(
+            `(?<=from\\s*|import\\s*\\(\\s*|import\\s+)(["'])(${escapedKeys.join("|")})\\1`,
+            "g",
+        );
+        replaceChunkUrls = (code: string) =>
+            code.replace(chunkRe, (_m, quote: string, path: string) => quote + chunkUrlMap.get(path)! + quote);
     } else {
         replaceChunkUrls = (code: string) => code;
     }
@@ -836,9 +896,7 @@ export async function transpileAllRoutes(
 
         let preClientCode = replaceChunkUrls(rawPreClientCode);
 
-        const sharedChunkPaths = chunkFiles
-            .filter(f  => clientRaw.includes(`./${f}`))
-            .map(f => `/chunks/${f}`);
+        const sharedChunkPaths = preloadsFor(key, route.layouts.map(layoutFileCacheKey));
 
         const cssPaths = [
             ...route.layouts
@@ -867,6 +925,50 @@ export async function transpileAllRoutes(
     ]);
 
     return results;
+}
+
+function readDocumentConfig(value: unknown, pathname: string): DocumentConfig | undefined {
+    if (value === undefined || value === null) return undefined;
+
+    if (typeof value !== "object" || Array.isArray(value)) {
+        throw richError({
+            title: "Invalid Document Export",
+            cause: "The root layout `document` export must be a plain object.",
+            origin: pathname,
+            doShowStack: false,
+        });
+    }
+
+    const document = value as DocumentConfig;
+
+    if (document.lang !== undefined && typeof document.lang !== "string") {
+        throw richError({
+            title: "Invalid Document Export",
+            cause: "The `document.lang` value must be a string.",
+            origin: pathname,
+            doShowStack: false,
+        });
+    }
+
+    if (document.dir !== undefined && typeof document.dir !== "string") {
+        throw richError({
+            title: "Invalid Document Export",
+            cause: "The `document.dir` value must be a string.",
+            origin: pathname,
+            doShowStack: false,
+        });
+    }
+
+    if (document.doctype !== undefined && typeof document.doctype !== "string") {
+        throw richError({
+            title: "Invalid Document Export",
+            cause: "The `document.doctype` value must be a string.",
+            origin: pathname,
+            doShowStack: false,
+        });
+    }
+
+    return document;
 }
 
 export async function loadLayoutFromCache(pathname: string, cacheKey: CacheKey): Promise<CompiledLayout> {
@@ -903,6 +1005,7 @@ export async function loadLayoutFromCache(pathname: string, cacheKey: CacheKey):
             preBuildHooks,
             publishFiles,
             atomSeeds,
+            document: readDocumentConfig(module.document, pathname),
         };
     } catch (err) {
         if (isRichError(err)) throw err;
@@ -941,6 +1044,17 @@ export async function loadRouteFromCache(entry: {
         ),
     );
 
+    for (let i = 1; i < layoutModules.length; i++) {
+        if (!layoutModules[i]!.document) continue;
+
+        throw richError({
+            title: "Invalid Document Export",
+            cause: "The `document` export is only allowed in the root layout.",
+            origin: entry.layouts[i],
+            doShowStack: false,
+        });
+    }
+
     for (const layout of layoutModules) {
         preBuildHooks.push(...layout.preBuildHooks);
         postBuildHooks.push(...layout.postBuildHooks);
@@ -960,5 +1074,6 @@ export async function loadRouteFromCache(entry: {
         postBuildHooks,
         publishFiles,
         atomSeeds,
+        document:            layoutModules[0]?.document,
     } satisfies CompiledRoute;
 }

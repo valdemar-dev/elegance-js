@@ -33,6 +33,21 @@ import { getConfig } from "../config";
 const PUBLIC_DIR     = join(process.cwd(), "public");
 const IS_INCREMENTAL = process.env.ELEGANCE_BUILD_MODE === "incremental";
 
+async function collectSourceFiles(dir: string, into: Set<string>): Promise<void> {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+
+    await Promise.all(entries.map(async (entry) => {
+        const path = join(dir, entry.name);
+
+        if (entry.isDirectory()) {
+            if (!entry.name.startsWith(".")) await collectSourceFiles(path, into);
+        } else if (/\.[cm]?tsx?$/.test(entry.name)) {
+            into.add(path);
+        }
+    }));
+}
+
 async function buildDevAll(): Promise<void> {
     logger.info(`Beginning build.. (${IS_INCREMENTAL ? "incremental" : "full"})`);
 
@@ -78,15 +93,22 @@ async function buildDevAll(): Promise<void> {
         allFiles.add(route.pageFile);
         for (const l of route.layouts) allFiles.add(l);
     }
+    await collectSourceFiles(PAGES_DIR, allFiles);
+
     await Promise.all([...allFiles].map(async (f) => {
         nextFileHashes[f] = await computeFileHash(f);
     }));
 
     if (IS_INCREMENTAL) {
+        const previousFiles = Object.keys(prevState.fileHashes);
+        const sourceChanged =
+            previousFiles.length !== allFiles.size ||
+            previousFiles.some(f => nextFileHashes[f] !== prevState.fileHashes[f]);
+
         for (const route of allRoutes) {
             const key           = pageCacheKey(route.pathname);
-            const pageChanged   = nextFileHashes[route.pageFile] !== prevState.fileHashes[route.pageFile];
-            const layoutChanged = route.layouts.some(l => nextFileHashes[l] !== prevState.fileHashes[l]);
+            const pageChanged   = sourceChanged || nextFileHashes[route.pageFile] !== prevState.fileHashes[route.pageFile];
+            const layoutChanged = sourceChanged || route.layouts.some(l => nextFileHashes[l] !== prevState.fileHashes[l]);
 
             if (!pageChanged && !layoutChanged && existsSync(join(CACHE_DIR, `${key}.server.mjs`))) {
                 skipServerKeys.add(key);

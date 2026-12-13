@@ -1,6 +1,7 @@
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { readFile, readdir, writeFile, mkdir, stat } from "node:fs/promises";
-import { join, dirname, extname, relative, basename, resolve } from "node:path";
+import { join, dirname, extname, relative, basename, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import {
     gzip as gzipCb,
@@ -18,7 +19,7 @@ import { generateSyntheticBundle } from "../processing/oxc";
 import { computeBannedGlobs } from "../build/bundling";
 import { generatePageHTML, generateDynamicPageHTML, createRenderContext, runWithRenderContext } from "../build/render";
 import type { CompiledRoute, Manifest, RouteEntry, CacheKey } from "../build/common";
-import { loadRouteFromCache, runBuildHooks, preClientMjsPath } from "../build/common";
+import { loadRouteFromCache, runBuildHooks, preClientMjsPath, minifyCode } from "../build/common";
 
 import { OUT_DIR, DIST_DIR, PAGES_DIR, loadPaths } from "../constants";
 import { getConfig } from "../config";
@@ -116,15 +117,16 @@ class LRU<K, V> {
     delete(key: K): void { this.map.delete(key); }
 }
 
-export const staticCache         = new LRU<string, CachedFile>(128);
-export const dynamicModuleCache  = new LRU<string, CompiledRoute>(256);
-export const aotStaticCache      = new LRU<string, CompiledRoute>(256);
+export const staticCache         = new LRU<string, CachedFile>(256);
+export const dynamicModuleCache  = new Map<string, CompiledRoute>();
+export const aotStaticCache      = new Map<string, CompiledRoute>();
 export const statusCodePageCache = new Map<string, {
     compiled:        CompiledRoute;
     pageFile:        string;
     layouts:         string[];
     layoutCacheKeys: CacheKey[];
     cacheKey:        CacheKey;
+    sharedChunkPaths: string[];
 }>();
 export const middlewareChainCache = new LRU<string, MiddlewareFn[]>(256);
 export const encCache            = new LRU<string, Encoding>(512);
@@ -152,10 +154,26 @@ const MIME_TYPES: Record<string, string> = {
     ".css":  "text/css",
     ".png":  "image/png",
     ".jpg":  "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif":  "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
     ".svg":  "image/svg+xml",
-    ".json": "application/json",
     ".ico":  "image/x-icon",
+    ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
     ".txt":  "text/plain",
+    ".xml":  "application/xml",
+    ".pdf":  "application/pdf",
+    ".wasm": "application/wasm",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf":  "font/ttf",
+    ".otf":  "font/otf",
+    ".mp4":  "video/mp4",
+    ".webm": "video/webm",
+    ".mp3":  "audio/mpeg",
+    ".ogg":  "audio/ogg",
 };
 
 const COMPRESSIBLE_MIMES = new Set([
@@ -181,17 +199,7 @@ const compressedCache = new Map<string, { gzip: Buffer; brotli: Buffer }>();
 const COMPRESSED_CACHE_MAX = 512;
 
 function compressedCacheKey(body: string | Buffer): string {
-    const s = typeof body === "string" ? body : body.toString("latin1");
-    let h1 = 0x811c9dc5, h2 = 0x01000193;
-    
-    for (let i = 0; i < s.length; i++) {
-        const c = s.charCodeAt(i);
-    
-        h1 = (h1 ^ c) * 0x01000193 >>> 0;
-        h2 = (h2 + c) * 0x85ebca6b >>> 0;
-    }
-    
-    return h1.toString(36) + ":" + h2.toString(36);
+    return createHash("sha1").update(body).digest("base64url");
 }
 
 async function compressBody(
@@ -219,7 +227,7 @@ async function compressBody(
     return encoding === "br" ? brotli : gzip;
 }
 
-let SECURITY_HEADERS: Record<string, string>;
+let SECURITY_HEADERS: Record<string, string> = {};
 
 async function initSecurityHeaders(): Promise<void> {
     const config = await getConfig();
@@ -229,15 +237,11 @@ async function initSecurityHeaders(): Promise<void> {
 const REVALIDATE_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 const IMMUTABLE_CACHE_CONTROL  = "public, max-age=31536000, immutable";
 
-function cacheControlForMime(mime: string): string {
-    if (
-        mime === "text/html" ||
-        mime === "text/css" ||
-        mime === "application/javascript"
-    ) {
-        return REVALIDATE_CACHE_CONTROL;
-    }
-    return IMMUTABLE_CACHE_CONTROL;
+function cacheControlForPath(urlPath: string): string {
+    if (urlPath.startsWith("/chunks/chunk-")) return IMMUTABLE_CACHE_CONTROL;
+    if (/^\/images\/[0-9a-f]{12}\./.test(urlPath)) return IMMUTABLE_CACHE_CONTROL;
+
+    return REVALIDATE_CACHE_CONTROL;
 }
 
 function buildCachedFileHeaders(
@@ -246,7 +250,7 @@ function buildCachedFileHeaders(
     rawLen:       number,
     gzipLen:      number,
     brotliLen:    number,
-    cacheControl = cacheControlForMime(mime),
+    cacheControl = REVALIDATE_CACHE_CONTROL,
 ): CachedFileHeaders {
     const base = {
         ...SECURITY_HEADERS,
@@ -284,12 +288,74 @@ export async function primeStaticCache(): Promise<void> {
 
             staticCache.set(urlPath, {
                 raw, gzip, brotli, mime, etag, compressible,
-                headers: buildCachedFileHeaders(mime, etag, raw.length, gzip.length, brotli.length),
+                headers: buildCachedFileHeaders(
+                    mime,
+                    etag,
+                    raw.length,
+                    gzip.length,
+                    brotli.length,
+                    cacheControlForPath(urlPath),
+                ),
             });
         }));
     }
 
     await walk(DIST_DIR);
+}
+
+const DIST_ROOT = () => resolve(DIST_DIR);
+
+async function readStaticFile(urlPath: string): Promise<CachedFile | null> {
+    const cached = staticCache.get(urlPath);
+    if (cached) return cached;
+
+    if (!urlPath.startsWith("/") || urlPath.includes("\0")) return null;
+
+    const root = DIST_ROOT();
+    const full = resolve(DIST_DIR, "." + urlPath);
+    if (full !== root && !full.startsWith(root + sep)) return null;
+
+    let filestat;
+    try { filestat = await stat(full); } catch { return null; }
+    if (!filestat.isFile()) return null;
+
+    let raw: Buffer;
+    try { raw = await readFile(full); } catch { return null; }
+
+    const mime = MIME_TYPES[extname(full)] ?? "application/octet-stream";
+    const etag = `"${filestat.size}-${filestat.mtimeMs}"`;
+    const compressible = mimeIsCompressible(mime);
+    const [gzip, brotli] = !IS_DEV && compressible
+        ? await Promise.all([gzipAsync(raw, GZIP_PARAMS), brotliAsync(raw, BROTLI_PARAMS_MAX)])
+        : [raw, raw];
+    const file: CachedFile = {
+        raw, gzip, brotli, mime, etag, compressible,
+        headers: buildCachedFileHeaders(
+            mime,
+            etag,
+            raw.length,
+            gzip.length,
+            brotli.length,
+            cacheControlForPath(urlPath),
+        ),
+    };
+
+    staticCache.set(urlPath, file);
+
+    return file;
+}
+
+async function serveStaticPath(
+    urlPath: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+): Promise<boolean> {
+    const file = await readStaticFile(urlPath);
+    if (!file) return false;
+
+    serveCachedFile(req, res, file);
+
+    return true;
 }
 
 const matcherCache = new LRU<string, MatchedRoute["matcher"]>(256);
@@ -447,10 +513,11 @@ export async function warmDynamicCaches(manifest: Manifest): Promise<{
                 `${dirname(ep.pageFile)}:${isNaN(code) ? 0 : code}`,
                 {
                     compiled,
-                    pageFile:        ep.pageFile,
-                    layouts:         ep.layouts,
-                    layoutCacheKeys: ep.layoutCacheKeys,
-                    cacheKey:        ep.cacheKey,
+                    pageFile:         ep.pageFile,
+                    layouts:          ep.layouts,
+                    layoutCacheKeys:  ep.layoutCacheKeys,
+                    cacheKey:         ep.cacheKey,
+                    sharedChunkPaths: ep.sharedChunkPaths ?? [],
                 },
             );
         } catch (err: any) {
@@ -586,6 +653,21 @@ function acceptEncoding(req: IncomingMessage): Encoding {
     return result;
 }
 
+const dynamicBundleCache = new LRU<string, string>(64);
+
+async function minifyDynamicBundle(code: string): Promise<string> {
+    if (IS_DEV) return code;
+
+    const key = createHash("sha1").update(code).digest("base64url");
+    const cached = dynamicBundleCache.get(key);
+    if (cached !== undefined) return cached;
+
+    const minified = await minifyCode(code);
+    dynamicBundleCache.set(key, minified);
+
+    return minified;
+}
+
 async function buildRouteHTML(
     compiled:         CompiledRoute,
     route:            MatchedRoute,
@@ -610,30 +692,34 @@ async function buildRouteHTML(
         preClientCodeCache.set(key, preClientCode);
     }
 
-    let html = await runWithRenderContext(ctx, async () => {
+    const html = await runWithRenderContext(ctx, async () => {
         const [rootNode, metaNodes] = await Promise.all([
             compiled.default(params, req, res),
             compiled.metadata(params, req, res),
         ]);
 
         const bannedGlobs = await computeBannedGlobs();
-        const getClientCode = (): string => generateSyntheticBundle(
-            preClientCode,
-            requestPathname,
-            ctx.regions,
-            route.layoutCacheKeys,
-            bannedGlobs,
-            preClientPath,
+        const getClientCode = async (): Promise<string> =>
+            minifyDynamicBundle(generateSyntheticBundle(
+                preClientCode,
+                requestPathname,
+                ctx.regions,
+                route.layoutCacheKeys,
+                bannedGlobs,
+                preClientPath,
+            ));
+
+        return generateDynamicPageHTML(
+            rootNode,
+            metaNodes,
+            route,
+            getClientCode,
+            ctx,
+            route.cssPaths,
+            route.sharedChunkPaths,
+            compiled.document,
         );
-
-        return generateDynamicPageHTML(rootNode, metaNodes, route, getClientCode, ctx, route.cssPaths);
     });
-
-    const chunks = route.sharedChunkPaths.filter(chunkPath => preClientCode.includes(chunkPath));
-    if (chunks.length > 0) {
-        const preloadTags = chunks.map(p => `<link rel="modulepreload" href="${p}">`).join("");
-        html = html.replace("</head>", `${preloadTags}</head>`);
-    }
 
     return html;
 }
@@ -708,7 +794,7 @@ async function lazyBuildStaticPage(
 
         t = performance.now();
         const result = await generatePageHTML(
-            rootNode, metaNodes, route, bundleUrl, ctx, route.sharedChunkPaths, route.cssPaths,
+            rootNode, metaNodes, route, bundleUrl, ctx, route.sharedChunkPaths, route.cssPaths, compiled.document,
         );
         timings["html"] = performance.now() - t;
         return result;
@@ -828,7 +914,7 @@ async function respondWithStatusCode(
                 layouts:          bestEntry.entry.layouts,
                 layoutCacheKeys:  bestEntry.entry.layoutCacheKeys,
                 cacheKey:         bestEntry.entry.cacheKey,
-                sharedChunkPaths: [],
+                sharedChunkPaths: bestEntry.entry.sharedChunkPaths,
                 cssPaths:         [],
                 isDynamic:        true,
                 matcher:          () => ({}),
@@ -838,7 +924,9 @@ async function respondWithStatusCode(
         }
     }
 
-    res.writeHead(code);
+    if (res.writableEnded || res.destroyed || res.headersSent) return;
+
+    res.writeHead(code, SECURITY_HEADERS);
     res.end();
 }
 
@@ -874,6 +962,30 @@ function serveCachedFile(
     if (enc === "br")        { res.writeHead(statusCode, cached.headers.brotli); res.end(cached.brotli); }
     else if (enc === "gzip") { res.writeHead(statusCode, cached.headers.gzip);   res.end(cached.gzip);   }
     else                     { res.writeHead(statusCode, cached.headers.raw);    res.end(cached.raw);    }
+}
+
+function writePlain(res: ServerResponse, statusCode: number, body = ""): void {
+    if (res.writableEnded || res.destroyed || res.headersSent) return;
+
+    res.writeHead(statusCode, {
+        ...SECURITY_HEADERS,
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+    });
+    res.end(body);
+}
+
+function writeJSON(res: ServerResponse, statusCode: number, body: unknown): void {
+    const payload = JSON.stringify(body);
+
+    if (res.writableEnded || res.destroyed || res.headersSent) return;
+
+    res.writeHead(statusCode, {
+        ...SECURITY_HEADERS,
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+    });
+    res.end(payload);
 }
 
 function getRequestBody(req: IncomingMessage): Promise<unknown> {
@@ -916,8 +1028,7 @@ async function runServerAction(req: IncomingMessage, res: ServerResponse) {
         const header = req.headers["elegance-action"];
 
         if (!header || Array.isArray(header)) {
-            res.statusCode = 400;
-            res.end();
+            writePlain(res, 400);
             return;
         }
 
@@ -937,22 +1048,19 @@ async function runServerAction(req: IncomingMessage, res: ServerResponse) {
     }
 
     if (!serverAction) {
-        res.statusCode = 404;
-        res.end();
+        writePlain(res, 404);
         return;
     }
 
     if (req.method !== "POST") {
-        res.statusCode = 405;
-        res.end();
+        writePlain(res, 405);
         return;
     }
 
     const requestParams = await getRequestBody(req) as Record<any, unknown>;
 
     if (!requestParams || typeof requestParams !== "object" || Array.isArray(requestParams)) {
-        res.statusCode = 400;
-        res.end();
+        writePlain(res, 400);
         return;
     }
 
@@ -961,8 +1069,7 @@ async function runServerAction(req: IncomingMessage, res: ServerResponse) {
             const requestParam = requestParams[key as keyof typeof requestParams];
 
             function badRequest(reason: string) {
-                res.statusCode = 400;
-                res.end(reason);
+                writePlain(res, 400, reason);
             }
 
             if (requestParam === undefined || requestParam === null) {
@@ -1011,11 +1118,10 @@ async function runServerAction(req: IncomingMessage, res: ServerResponse) {
 
         if (res.writableEnded || res.destroyed) return;
 
-        res.end(JSON.stringify(returnValue));
+        writeJSON(res, 200, returnValue);
         return;
     } catch {
-        res.statusCode = 500;
-        res.end();
+        writePlain(res, 500);
         return;
     }
 }
@@ -1029,10 +1135,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     if (pathname === "/__action") {
         runServerAction(req, res).catch((e) => {
-            if (!res.writableEnded && !res.destroyed) {
-                res.writeHead(500);
-                res.end();
-            }
+            writePlain(res, 500);
+
             logger.error(e);
         });
         return;
@@ -1040,20 +1144,25 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
     const cached = staticCache.get(pathname);
     if (cached) { serveCachedFile(req, res, cached); return; }
+    if (extname(pathname) && await serveStaticPath(pathname, req, res)) return;
 
-    const apiModule = apiRoutesCache!.get(stripTrailingSlash(pathname));
+    const apiModule = apiRoutesCache?.get(stripTrailingSlash(pathname));
     if (apiModule) {
         const handler = apiModule[req.method as keyof ApiRouteModule] as (...params: any) => Promise<void>;
 
         if (typeof handler !== "function") {
-            res.writeHead(405);
+            res.writeHead(405, SECURITY_HEADERS);
             res.end();
             return;
         }
 
+        for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+            if (!res.hasHeader(key)) res.setHeader(key, value);
+        }
+
         runMiddlewareChain(getMiddlewareChain(pathname), req, res, async () => {
             Promise.resolve(handler(req, res)).catch((e) => {
-                res.writeHead(500);
+                res.writeHead(500, SECURITY_HEADERS);
                 res.end();
 
                 printError(richError({
@@ -1091,11 +1200,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
                 return;
             }
 
+            if (await serveStaticPath(pathname, req, res)) return;
+            if (await serveStaticPath(resolveStaticIndexKey(pathname), req, res)) return;
+
             await respondWithStatusCode(404, pathname, params, req, res);
             return;
         }
 
         if (matchedRoute.isDynamic) {
+            if (!serverOptions.allowDynamicPages) {
+                await respondWithStatusCode(404, pathname, params, req, res);
+                return;
+            }
+
             const compiled = dynamicModuleCache.get(matchedRoute.pathname);
 
             if (!compiled) {
@@ -1120,6 +1237,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
                 serveCachedFile(req, res, builtHtml);
                 return;
             }
+
+            if (await serveStaticPath(resolveStaticIndexKey(matchedRoute.pathname), req, res)) return;
 
             const compiled = aotStaticCache.get(matchedRoute.pathname);
             if (!compiled) {
@@ -1157,8 +1276,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
             return;
         }
 
+        if (await serveStaticPath(resolveStaticIndexKey(matchedRoute.pathname), req, res)) return;
+
         await respondWithStatusCode(404, pathname, params, req, res);
     }).catch((e: unknown) => {
+        writePlain(res, 500);
+
         if (isRichError(e)) { printError(e); return; }
 
         printError(richError({
@@ -1228,11 +1351,12 @@ export async function serve(): Promise<void> {
     staticRouteMap = routes.staticRouteMap;
     paramRoutes    = routes.paramRoutes;
 
+    await initSecurityHeaders();
+
     await Promise.all([
-        primeStaticCache(),
+        IS_DEV ? primeStaticCache() : Promise.resolve(),
         serverOptions.serveAPI ? loadApiRoutes(manifest) : Promise.resolve(),
         loadMiddlewareMap(manifest),
-        initSecurityHeaders(),
     ]);
 
     await startMainServer();

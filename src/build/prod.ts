@@ -7,7 +7,7 @@ import { optimizeImages } from "../image/generate";
 import { getConfig } from "../config";
 
 import { rm, mkdir, writeFile, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import { logger } from "../logger";
 import { OUT_DIR, DIST_DIR, CACHE_DIR, PAGES_DIR, loadPaths } from "../constants";
@@ -81,7 +81,17 @@ async function buildStaticTasks(tasks: StaticTask[]): Promise<void> {
             }
         }
 
-        const routeOutDir = outPathname === "/" ? DIST_DIR : join(DIST_DIR, outPathname);
+        const distRoot = resolve(DIST_DIR);
+        const routeOutDir = outPathname === "/" ? distRoot : resolve(DIST_DIR, "." + outPathname);
+
+        if (routeOutDir !== distRoot && !routeOutDir.startsWith(distRoot + sep)) {
+            throw richError({
+                title: "Invalid Output Path",
+                cause: `The enumerated route path ${JSON.stringify(outPathname)} resolves outside the output directory.`,
+                origin: route.pageFile,
+                doShowStack: false,
+            });
+        }
 
         try {
             await runWithRenderContext(ctx, async () => {
@@ -99,6 +109,7 @@ async function buildStaticTasks(tasks: StaticTask[]): Promise<void> {
                     ctx,
                     transpiled.sharedChunkPaths,
                     transpiled.cssPaths,
+                    compiled.document,
                 );
 
                 const preClientPath = preClientMjsPath(pageCacheKey(transpiled.pathname));

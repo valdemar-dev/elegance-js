@@ -1,10 +1,8 @@
 
 /**
- * This is a 404 page. You can use any htmlCode.ts(x) to export a page,
- * and that page will be shown if a request returns a non 200 code.
- * 
- * For example, if a request would return 403, Elegance will attempt to show 403.ts(x) if it exists.
+ * This is a status code page. Any 404 response will render this file.
+ * You can add other status code pages such as 403.tsx or 500.tsx.
  */
-export default function Page() {
-    return <div>Oops! This page doesn't exist.</div>
+export default function NotFound() {
+    return <div>Oops! This page doesn't exist.</div>;
 }

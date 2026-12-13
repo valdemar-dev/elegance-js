@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { parseSync } from "oxc-parser";
 import { applyEdits, forEachChild, type Edit } from "../processing/oxc";
@@ -17,6 +19,20 @@ import {
 const ELEGANCE_IMPORT = "elegance-js";
 
 const dimsCache = new Map<string, Promise<ImageDims | null>>();
+const sourceHashCache = new Map<string, Promise<string>>();
+
+function getSourceHash(srcPath: string): Promise<string> {
+    let cached = sourceHashCache.get(srcPath);
+
+    if (!cached) {
+        cached = readFile(srcPath).then(
+            bytes => createHash("sha256").update(bytes).digest("hex").slice(0, 12),
+        );
+        sourceHashCache.set(srcPath, cached);
+    }
+
+    return cached;
+}
 
 function getDims(srcPath: string): Promise<ImageDims | null> {
     let cached = dimsCache.get(srcPath);
@@ -79,7 +95,8 @@ function passthroughSource(props: ImageProps): string {
             continue;
         }
 
-        attrs.push(`${key}: ${JSON.stringify(props[key])}`);
+        const propKey = /^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key);
+        attrs.push(`${propKey}: ${JSON.stringify(props[key])}`);
     }
 
     return `__tags.img({ ${attrs.join(", ")} })`;
@@ -123,6 +140,7 @@ export function buildImageSource(
     props: ImageProps,
     dims: { width: number; height: number; format: string },
     config: ImageConfig,
+    sourceHash = "",
 ): ResolvedImage {
     const displayWidth = props.width ?? dims.width;
     const displayHeight = props.height ?? Math.max(1, Math.round((displayWidth * dims.height) / dims.width));
@@ -147,7 +165,7 @@ export function buildImageSource(
 
     if (pictureFormats.length === 0) {
         const variants = widths.map((w) => ({
-            url: registerVariant(props.src, w, sourceFormat, qualityFor(sourceFormat, props, config)),
+            url: registerVariant(props.src, w, sourceFormat, qualityFor(sourceFormat, props, config), config.outDir, sourceHash),
             width: w,
         }));
 
@@ -159,7 +177,7 @@ export function buildImageSource(
     const children: string[] = [];
     for (const format of pictureFormats) {
         const variants = widths.map((w) => ({
-            url: registerVariant(props.src, w, format, qualityFor(format, props, config)),
+            url: registerVariant(props.src, w, format, qualityFor(format, props, config), config.outDir, sourceHash),
             width: w,
         }));
 
@@ -176,7 +194,7 @@ export function buildImageSource(
     }
 
     const fallback = widths.map((w) => ({
-        url: registerVariant(props.src, w, sourceFormat, qualityFor(sourceFormat, props, config)),
+        url: registerVariant(props.src, w, sourceFormat, qualityFor(sourceFormat, props, config), config.outDir, sourceHash),
         width: w,
     }));
 
@@ -302,7 +320,8 @@ async function resolveCall(
         return passthroughSource(props as ImageProps);
     }
 
-    const resolved = buildImageSource(props as ImageProps, dims, config);
+    const sourceHash = await getSourceHash(srcPath);
+    const resolved = buildImageSource(props as ImageProps, dims, config, sourceHash);
 
     return resolved.source;
 }
